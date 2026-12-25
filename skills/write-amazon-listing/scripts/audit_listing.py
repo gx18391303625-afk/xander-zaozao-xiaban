@@ -549,7 +549,6 @@ def audit(data: dict[str, Any]) -> dict[str, Any]:
                 f"Remove unnecessary stop words: {', '.join(present_stop_words)}",
             )
 
-    visible_copy = normalize(" ".join([title, item_highlight, *bullets, product_description]))
     normalized_search_terms = normalize(search_terms)
     all_indexed_tokens = set(search_tokens(" ".join([title, item_highlight, *bullets, product_description, *other_indexed_fields, search_terms])))
     coverage = []
@@ -558,7 +557,7 @@ def audit(data: dict[str, Any]) -> dict[str, Any]:
         if not cleaned:
             continue
         keyword_tokens = set(search_tokens(cleaned))
-        exact_visible_phrase = contains_phrase(visible_copy, cleaned)
+        exact_visible_phrase = any(contains_phrase(value, cleaned) for _, value in visible_fields)
         exact_search_terms_phrase = contains_phrase(normalized_search_terms, cleaned)
         token_covered_across_fields = bool(keyword_tokens) and keyword_tokens <= all_indexed_tokens
         present = exact_visible_phrase or exact_search_terms_phrase or token_covered_across_fields

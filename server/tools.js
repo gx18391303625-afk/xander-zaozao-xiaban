@@ -238,7 +238,7 @@ export function buildTools(version) {
 
     {
       name: 'xander_ads_report_rows',
-      description: '把 xander_ads_report collect 下载的日维度报表文件，按对象（活动/广告组/投放/搜索词/广告位/推广商品）在当前窗口和可选基准窗口内本地汇总，直接生成 xander_review_ad_performance 的输入（reviewInput），不用手工抄数。按当前窗口花费从高到低取前 limit 个对象，其余只给数量和合计花费。缺的指标保持 null，口径（广告产品、7天归因、销售范围）随行标明，覆盖与归因成熟度按申请窗口和店铺时区判断。只读本地文件，不联网、不改账户。',
+      description: '把 xander_ads_report collect 下载的日维度报表文件，按对象（活动/广告组/投放/搜索词/广告位/推广商品）在当前窗口和可选基准窗口内本地汇总，直接生成 xander_review_ad_performance 的输入（reviewInput），不用手工抄数。按当前窗口花费从高到低取前 limit 个对象，其余只给数量和合计花费。缺的指标保持 null，口径（广告产品、7天归因、销售范围）随行标明，按申请窗口判断覆盖范围，按报表截至时间或原始申请时间及广告时区判断归因成熟度。旧文件缺时间依据时提示重新取数。只读本地文件，不联网、不改账户。',
       inputSchema: S({
         file: str('collect 返回的 file（.json）'),
         entityType: { type: 'string', enum: ['campaign', 'ad_group', 'target', 'search_term', 'placement', 'advertised_product'], description: 'v1 报表只支持 campaign/ad_group；投放、搜索词、广告位、推广商品用对应 v3 预设下载的文件' },
@@ -268,10 +268,13 @@ export function buildTools(version) {
     // ---------------- 档案库（本地） ----------------
     {
       name: 'xander_archive_overview',
-      description: '读取店铺记忆（一次拿全）：店铺/产品当前有效的成本、箱规、交期等事实，rules（用户定下的长期规则，回答和操作必须遵守，冲突时先问用户），openTodos、openNotes，recentDecisions（最近的决策，含已完成），recentProgress（最近 5 条进度），memoryCounts（各类总数；更早的进度和决策用 xander_archive_notes 查），最近真正执行过的改动（来自提案记录，含原值→新值和理由），以及本地实验卡与到期待复盘项。不传 sku/asin 看全店；传 sku 或 asin 看单品（asin 会按档案登记反查 SKU）。做利润、补货、广告、Listing 前先读这里：已有的不要再问用户，上次的决策和改动要接着用。',
-      inputSchema: S({ store, sku: str('可选'), asin: str('可选；没有 SKU 时用 ASIN 查') }),
+      description: '读取店铺记忆（一次拿全）：店铺/产品在 factsAsOf 当天有效的成本、箱规、交期等事实，rules（用户定下的长期规则，回答和操作必须遵守，冲突时先问用户），openTodos、openNotes，recentDecisions（最近的决策，含已完成），recentProgress（最近 5 条进度），memoryCounts（各类总数；更早的进度和决策用 xander_archive_notes 查），最近真正执行过的改动（来自提案记录，含原值→新值和理由），以及本地实验卡与到期待复盘项。不传 sku/asin 看全店；传 sku 或 asin 看单品（asin 会按档案登记反查 SKU）。做利润、补货、广告、Listing 前先读这里：已有的不要再问用户，上次的决策和改动要接着用。',
+      inputSchema: S({
+        store, sku: str('可选'), asin: str('可选；没有 SKU 时用 ASIN 查'),
+        asOf: str('按生效日期读取事实，YYYY-MM-DD。默认取 UTC 今天。历史核算请传站点业务日，仅影响事实与事实计数，待办、操作记录和实验仍显示当前状态。'),
+      }),
       annotations: LOCAL_READ,
-      async handler({ store: alias, sku, asin }) {
+      async handler({ store: alias, sku, asin, asOf }) {
         const s = getStore(alias);
         let target = sku || null;
         const gaps = [];
@@ -281,7 +284,7 @@ export function buildTools(version) {
           else if (skus.length > 1) return out({ store: s.alias, asin, candidates: skus, note: `ASIN ${asin} 在档案里对应多个 SKU，请指定其中一个 sku 再查。` });
           else gaps.push(`档案里还没有登记 ASIN ${asin} 对应的 SKU；可用 xander_archive_product 登记后再查单品事实。`);
         }
-        const base = archive.overview(s.alias, target);
+        const base = archive.overview(s.alias, target, { asOf });
         const experiments = [];
         const today = new Date().toISOString().slice(0, 10);
         for (const marketplace of s.marketplaces || []) {
@@ -317,7 +320,7 @@ export function buildTools(version) {
       description: `往档案里记一条事实（只能记用户明确确认过的）。推荐字段：${Object.keys(archive.STANDARD_FIELDS).join('、')}。旧值不会被删除，会自动进入历史。必须写清 source；必须 userConfirmed=true。`,
       inputSchema: S({
         store, sku: str('产品级事实填 SKU；店铺级事实不填'), field: str('字段名'), value: str('值（统一用字符串）'),
-        unit: str('单位，如 件、天、kg'), currency: str('币种，如 CNY、USD'), effective_from: str('生效日期 YYYY-MM-DD，默认今天'),
+        unit: str('单位，如 件、天、kg'), currency: str('币种，如 CNY、USD'), effective_from: str('生效日期 YYYY-MM-DD，默认 UTC 今天。未来值到期前不替代当期事实'),
         source: str('来源，如“用户口述 2026-10-22”“工厂报价单 PI-123”'), note: str('备注'),
         userConfirmed: bool('用户已经明确确认这条信息'),
       }, ['field', 'value', 'source', 'userConfirmed']),
@@ -371,13 +374,13 @@ export function buildTools(version) {
     },
     {
       name: 'xander_archive_import_csv',
-      description: '从用户的 CSV 成本表批量导入档案。支持长表（sku,field,value,...）或宽表（sku,purchase_cost,first_leg_cost,...）。先 dryRun=true 预览给用户确认，再正式导入。',
-      inputSchema: S({ store, file: str('CSV 文件的完整路径'), source: str('来源说明'), dryRun: bool('只预览不写入') }, ['file']),
+      description: '从用户的 CSV 成本表批量导入档案。支持长表（sku,field,value,...）或宽表（sku,purchase_cost,first_leg_cost,...）。默认为预览。经用户确认后，显式传 dryRun=false 正式导入。',
+      inputSchema: S({ store, file: str('CSV 文件的完整路径'), source: str('来源说明'), dryRun: bool('默认 true，只预览不写入。确认后显式传 false 写入。') }, ['file']),
       annotations: LOCAL_WRITE,
       async handler(a) {
         const s = getStore(a.store);
         if (!fs.existsSync(a.file)) throw new Error(`找不到文件：${a.file}`);
-        return archive.importCsv(s.alias, path.resolve(a.file), { defaultSource: a.source, dryRun: a.dryRun === true });
+        return archive.importCsv(s.alias, path.resolve(a.file), { defaultSource: a.source, dryRun: a.dryRun !== false });
       },
     },
 
@@ -399,7 +402,7 @@ export function buildTools(version) {
     },
     {
       name: 'xander_calc_replenishment',
-      description: '算补货（逐日推演）：续航天数、断货日、新货到之前的失销量，以及按情景（默认 0.8/1/1.2 倍需求）让窗口内每天都不跌破安全库存的最小补货件数和整箱数。在途必须给 availableInDays（第几天结束时入库，次日可卖），没有就不计入。新货到之前卖不出去的量不会被算进补货量。',
+      description: '算补货（逐日推演）：续航天数、断货日、新货到之前的失销量，以及按情景（默认 0.8/1/1.2 倍需求）让窗口内每天都不跌破安全库存的最小补货件数和整箱数。缺安全库存天数时只给续航，明确零天才按零计算。在途必须给 availableInDays（第几天结束时入库，次日可卖），没有就不计入。新货到之前卖不出去的量不会被算进补货量。',
       inputSchema: S({
         rows: { type: 'array', items: { type: 'object', additionalProperties: true, description: '{sku, dailySales(件/天), sellable, inbound:[{qty, availableInDays}], leadTimeDays(新货第几天起可售), coverDays(新货要覆盖几天), safetyDays(窗口内每天至少留几天库存), casePack, moq, unitCost}' } },
         scenarios: { type: 'array', items: { type: 'number' } },
@@ -409,7 +412,7 @@ export function buildTools(version) {
     },
     {
       name: 'xander_calc_profit',
-      description: '利润桥：逐项列收入/费用/广告/售出成本/退款，标记 INCLUDED/NETTED/EXTRA_PAID/ESTIMATED/UNKNOWN/USER_EXCLUDED。核心项是收入、平台/配送费、广告、售出成本、退款；某项确实为 0 也要填 amount=0 表示已确认。缺核心项时只给“已知收支小计”，不叫利润。',
+      description: '利润桥：逐项列收入/费用/广告/售出成本/退款，标记 INCLUDED/NETTED/EXTRA_PAID/ESTIMATED/UNKNOWN/USER_EXCLUDED。核心项是收入、平台/配送费、广告、售出成本、退款；某项确实为 0 也要填 amount=0 表示已确认。缺核心项时只给“已知收支小计”，不叫利润。历史未核实项按未知处理，已确认的成本估计和观察费用样本仍标为估算。',
       inputSchema: S({
         currency: str('币种'),
         items: { type: 'array', items: { type: 'object', additionalProperties: true, description: '{name, amount(正数；adjustment 按原符号), category: revenue|fee|ads|cogs|refund|adjustment|other, status}' } },

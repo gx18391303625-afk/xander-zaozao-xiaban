@@ -7,5 +7,5 @@
    `python3 scripts/import_report.py 输入.xlsx --sheet 工作表名 --output normalized.csv`
    （XLSX 需要 openpyxl。）它遇到公式、错误单元格、重复/空列名会报错——先解决，**不许悄悄删行**。记下原文件和输出的行数。
 3. 用代码在本地计算（不要把几千行塞进对话）。金额统一币种后再加；比率用总分子/总分母重算，不平均各行比率。未知留空，不当 0。
-4. 成本表要进档案：`xander_archive_import_csv` 先 dryRun=true 预览给用户，确认后正式导入。
+4. 成本表要进档案：`xander_archive_import_csv` 先 dryRun=true 预览给用户，用户确认后传 dryRun=false 正式导入。省略此参数只预览。
 5. 交付时说明用了哪个文件、哪个工作表、多少行、覆盖哪个期间，以及和接口数据有没有冲突（冲突两边都保留）。
