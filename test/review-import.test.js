@@ -40,3 +40,19 @@ test('报表预处理拒绝只有空格差异的重复表头和错列记录', { 
     assert.equal(fs.existsSync(path.join(dir, 'output.manifest.json')), false);
   }
 });
+
+test('引号内单独的回车在转换后仍属于同一个单元格', { skip: noPython }, t => {
+  const dir = fs.mkdtempSync(path.join(tmpdir(), 'report-cr-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const src = path.join(dir, 'data.csv');
+  const out = path.join(dir, 'output.csv');
+  fs.writeFileSync(src, 'sku,note\r\nA,"hello\rworld"\r\n');
+  const result = run(src, out);
+  assert.equal(result.status, 0, result.stderr);
+  const read = spawnSync('python3', ['-B', '-c',
+    "import csv,json,sys; print(json.dumps(list(csv.reader(open(sys.argv[1], newline='')))))", out], { encoding: 'utf8' });
+  assert.equal(read.status, 0, read.stderr);
+  const rows = JSON.parse(read.stdout);
+  assert.equal(rows.length, JSON.parse(result.stdout).expectedRows + 1);
+  assert.deepEqual(rows, [['sku','note'], ['A','hello\rworld']]);
+});

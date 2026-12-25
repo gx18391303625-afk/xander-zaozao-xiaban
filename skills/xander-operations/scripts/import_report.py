@@ -32,7 +32,13 @@ def convert(path,sheet=None):
     for i,row in enumerate(rows[1:],1):
         if len(row)!=len(header): raise ValueError(f'Row {i}: wrong column count')
         if not any(v.strip() for v in row): raise ValueError(f'Row {i}: blank row; resolve explicitly')
-    out=io.StringIO(newline='');csv.writer(out,lineterminator='\n').writerows(rows)
+    out=io.StringIO(newline='')
+    normal=csv.writer(out,lineterminator='\n')
+    quote_all=csv.writer(out,lineterminator='\n',quoting=csv.QUOTE_ALL)
+    for row in rows:
+        # The LF writer leaves a bare CR unquoted, splitting a single cell on reimport.
+        writer=quote_all if any('\r' in v and '\n' not in v for v in row) else normal
+        writer.writerow(row)
     content=out.getvalue()
     return content,{'source':str(path.name),'sheet':sheet,'expectedRows':len(rows)-1,'headers':header,'sourceSha256':hashlib.sha256(path.read_bytes()).hexdigest(),'csvSha256':hashlib.sha256(content.encode()).hexdigest(),'formulaPolicy':'reject','droppedRows':0}
 
