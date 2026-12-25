@@ -71,3 +71,35 @@ test('改动日志可以只看一个店铺', async () => {
   const r = await call('xander_change_log', { store: 'other' });
   assert.deepEqual(r.proposals.map((x) => x.id), ['P20261104100000dddd']);
 });
+
+test('总览可按站点业务日取历史成本，待办仍为当前记录', async () => {
+  const sku = 'DATE-EXAMPLE';
+  const request = { store: 'other', sku };
+  const tool = tools.xander_archive_overview;
+  assert.equal(tool.inputSchema.properties.asOf.type, 'string');
+  for (const [day, value] of [['2025-01-01', '8'], ['2025-02-01', '12']]) {
+    archive.setFact('other', { sku, field: 'purchase_cost', value, source: '测试', effective_from: day });
+  }
+  archive.addNote('other', { sku, kind: 'todo', text: '最新待办' });
+  const jan = await call(tool.name, { ...request, asOf: '2025-01-31' });
+  assert.equal(jan.factsAsOf, '2025-01-31');
+  assert.equal(jan.facts[0].value, '8');
+  assert.ok(jan.openTodos.some(x => x.text === '最新待办'));
+  const feb = await call(tool.name, { ...request, asOf: '2025-02-01' });
+  assert.equal(feb.facts[0].value, '12');
+  await assert.rejects(call(tool.name, { ...request, asOf: '2025-02-29' }), /asOf/);
+});
+
+test('成本表默认仅预览，明确指定写入后才能读回新成本', async () => {
+  const sku = 'CSV-TEST';
+  const file = p('sample-costs.csv');
+  fs.writeFileSync(file, 'sku,purchase_cost,currency\nCSV-TEST,0,USD\n');
+  const action = tools.xander_archive_import_csv;
+  for (const options of [{}, { dryRun: true }]) {
+    const preview = await action.handler({ store: 'main', file, ...options });
+    assert.equal(preview.wouldImport, 1);
+    assert.equal(archive.factsFor('main', sku).length, 0);
+  }
+  assert.equal((await action.handler({ store: 'main', file, dryRun: false })).imported, 1);
+  assert.equal(archive.factsFor('main', sku)[0].value, '0');
+});
